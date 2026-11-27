@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantum Tic-Tac-Toe</title>
+<style>
+  :root { --bg:#0f1117; --panel:#181b24; --line:#2a2f3d; --text:#e6e8ef; --dim:#8a90a2; --x:#ff7a8a; --o:#7aa2ff; --hi:#ffd166; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); display:flex; flex-direction:column; align-items:center; padding:16px; }
+  h1 { font-size:20px; margin:4px 0 10px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-bottom:12px; }
+  button, select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 12px; font-size:14px; cursor:pointer; }
+  button:hover { border-color:var(--o); }
+  #status { min-height:48px; text-align:center; font-size:17px; margin:6px 0 12px; max-width:440px; line-height:1.4; }
+  #board { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; width:min(92vw, 440px); aspect-ratio:1; }
+  .sq { background:var(--panel); border:2px solid var(--line); border-radius:12px; position:relative; cursor:pointer;
+        display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr); padding:4px; transition:border-color .15s, background .15s; }
+  .sq:hover { border-color:#3c4560; }
+  .sq.first { border-color:var(--hi); background:#ffd16612; }
+  .sq.choose { border-color:var(--hi); animation:pulse 1s infinite; }
+  .sq.win { background:#9be39b22; border-color:#9be39b; }
+  .sq.cycle { background:#ffd16610; }
+  @keyframes pulse { 50% { background:#ffd16626; } }
+  .spooky { font-size:clamp(11px, 3.2vw, 16px); font-weight:700; display:flex; align-items:center; justify-content:center; opacity:.9; }
+  .spooky.pending { color:var(--hi) !important; text-decoration:underline; }
+  .classic { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:clamp(40px, 15vw, 72px); font-weight:800; cursor:default; }
+  .classic sub { font-size:.3em; margin-left:2px; opacity:.7; }
+  .X { color:var(--x); } .O { color:var(--o); }
+  .help { max-width:440px; color:var(--dim); font-size:14px; line-height:1.5; margin-top:16px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  .help b { color:var(--text); }
+  #score { color:var(--dim); font-size:14px; margin-bottom:6px; }
+  a { color:var(--o); }
+</style>
+</head>
+<body>
+<h1>⚛ Quantum Tic-Tac-Toe</h1>
+<div class="bar">
+  <select id="mode">
+    <option value="ai">You (X) vs computer</option>
+    <option value="2p">2 players, same screen</option>
+  </select>
+  <button id="new">New game</button>
+  <a href="index.html" style="align-self:center;font-size:14px">← simulator</a>
+</div>
+<div id="score"></div>
+<div id="status"></div>
+<div id="board"></div>
+<div class="help">
+  <b>How to play</b><br>
+  • Each turn you put your mark in <b>two squares at once</b> (a “spooky” mark, like X3). It's in both until it's measured.<br>
+  • Squares can hold several spooky marks.<br>
+  • When the spooky marks make a <b>loop</b> (entanglement), it <b>collapses</b>: the <i>other</i> player picks which of the two squares the newest mark really lands in. Everything linked to it then snaps into place.<br>
+  • Get 3 real (big) marks in a row to win. If both get a row in the same collapse, the row finished with lower numbers wins.
+</div>
+
+<script>
+const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const $ = id => document.getElementById(id);
+const other = p => p === 'X' ? 'O' : 'X';
+let st, first = null, score = { X: 0, O: 0, draw: 0 };
+
+function newState() {
+  return { marks: [], cls: Array(9).fill(null), n: 1, phase: 'move', pending: null, result: null };
+}
+const clone = s => ({ ...s, marks: s.marks.map(m => ({ ...m })), cls: s.cls.map(c => c && { ...c }) });
+const turnOf = s => s.n % 2 ? 'X' : 'O';
+const openSquares = s => [...Array(9).keys()].filter(i => !s.cls[i]);
+
+// Would joining squares a and b close a loop among the spooky marks?
+function makesLoop(s, a, b) {
+  const parent = [...Array(9).keys()];
+  const find = x => parent[x] === x ? x : (parent[x] = find(parent[x]));
+  for (const m of s.marks) if (m.at === null) parent[find(m.a)] = find(m.b);
+  return find(a) === find(b);
+}
+
+function place(s, a, b) {
+  s = clone(s);
+  const p = turnOf(s);
+  if (b === undefined) { // last square: an ordinary, classical move
+    s.cls[a] = { p, n: s.n }; s.n++;
+    return finish(s);
+  }
+  const loop = makesLoop(s, a, b);
+  s.marks.push({ p, n: s.n, a, b, at: null });
+  s.n++;
+  if (loop) { s.phase = 'collapse'; s.pending = s.marks.length - 1; }
+  return s;
+}
+
+// Measure: newest mark lands in `sq`, everything linked follows.
+function collapse(s, sq) {
+  s = clone(s);
+  const queue = [[s.pending, sq]];
+  s.marks[s.pending].at = sq;
+  while (queue.length) {
+    const [mi, where] = queue.shift();
+    const m = s.marks[mi];
+    s.cls[where] = { p: m.p, n: m.n };
+    s.marks.forEach((m2, j) => {
+      if (m2.at !== null || (m2.a !== where && m2.b !== where)) return;
+      m2.at = m2.a === where ? m2.b : m2.a;
+      queue.push([j, m2.at]);
+    });
+  }
+  s.phase = 'move'; s.pending = null;
+  return finish(s);
+}
+
+function finish(s) {
+  const best = { X: Infinity, O: Infinity }, lines = { X: [], O: [] };
+  for (const L of LINES) {
+    const c = L.map(i => s.cls[i]);
+    if (c.every(x => x && x.p === c[0].p)) {
+      const p = c[0].p, latest = Math.max(...c.map(x => x.n));
+      if (latest < best[p]) { best[p] = latest; lines[p] = L; }
+    }
+  }
+  if (best.X < Infinity || best.O < Infinity) {
+    const w = best.X < best.O ? 'X' : 'O';
+    s.result = { winner: w, line: lines[w], both: best.X < Infinity && best.O < Infinity };
+  } else if (openSquares(s).length === 0) s.result = { winner: null };
+  else s.phase = 'move';
+  return s;
+}
+
+// ---------- computer player (plays O) ----------
+function evaluate(s, me) {
+  if (s.result) return s.result.winner === me ? 100 : s.result.winner ? -100 : 0;
+  let v = 0;
+  for (const L of LINES) {
+    const c = L.map(i => s.cls[i]);
+    const mine = c.filter(x => x && x.p === me).length, theirs = c.filter(x => x && x.p !== me).length;
+    if (!theirs) v += mine * mine; if (!mine) v -= theirs * theirs;
+  }
+  return v;
+}
+function aiMove() {
+  const me = turnOf(st), open = openSquares(st);
+  if (open.length === 1) return [open[0]];
+  let best = null, bestV = -Infinity;
+  for (let i = 0; i < open.length; i++) for (let j = i + 1; j < open.length; j++) {
+    const a = open[i], b = open[j];
+    const s = place(st, a, b);
+    let v;
+    if (s.phase === 'collapse') v = Math.min(evaluate(collapse(s, a), me), evaluate(collapse(s, b), me)); // opponent picks
+    else v = [a, b].reduce((t, q) => t + (q === 4 ? 1.5 : q % 2 === 0 ? 1 : 0), 0);
+    v += Math.random() * 0.8;
+    if (v > bestV) { bestV = v; best = [a, b]; }
+  }
+  return best;
+}
+function aiCollapse() {
+  const m = st.marks[st.pending];
+  return evaluate(collapse(st, m.a), turnOf(st)) >= evaluate(collapse(st, m.b), turnOf(st)) ? m.a : m.b;
+}
+
+// ---------- UI ----------
+const vsAI = () => $('mode').value === 'ai';
+const isAI = p => vsAI() && p === 'O';
+const chooser = () => turnOf(st); // after a mark is placed, n already moved on: the other player chooses
+
+function render() {
+  const b = $('board'); b.innerHTML = '';
+  const pend = st.pending !== null ? st.marks[st.pending] : null;
+  const winSet = new Set(st.result?.line || []);
+  for (let i = 0; i < 9; i++) {
+    const d = document.createElement('div');
+    d.className = 'sq';
+    if (first === i) d.classList.add('first');
+    if (pend && (pend.a === i || pend.b === i)) d.classList.add('choose');
+    if (winSet.has(i)) d.classList.add('win');
+    const c = st.cls[i];
+    if (c) d.innerHTML = `<div class="classic ${c.p}">${c.p}<sub>${c.n}</sub></div>`;
+    else for (const m of st.marks) if (m.at === null && (m.a === i || m.b === i))
+      d.innerHTML += `<div class="spooky ${m.p}${m === pend ? ' pending' : ''}">${m.p}${m.n}</div>`;
+    d.onclick = () => click(i);
+    b.appendChild(d);
+  }
+  const who = p => `<span class="${p}">${isAI(p) ? 'Computer' : vsAI() ? 'You' : p}</span>`;
+  let msg;
+  if (st.result) {
+    msg = st.result.winner ? `${who(st.result.winner)} win${isAI(st.result.winner) || !vsAI() ? 's' : ''}! 🎉` +
+      (st.result.both ? '<br><small>Both got a row; theirs was finished first (lower numbers).</small>' : '') : 'Draw!';
+  } else if (st.phase === 'collapse') {
+    msg = `💥 Loop! Entanglement collapses.<br>${who(chooser())}: pick where <b>${pend.p}${pend.n}</b> really lands (glowing squares).`;
+  } else if (openSquares(st).length === 1) {
+    msg = `${who(turnOf(st))}: last square, place a normal mark.`;
+  } else {
+    msg = `${who(turnOf(st))}: ` + (first === null ? 'pick your first square.' : 'now pick a second square.');
+  }
+  $('status').innerHTML = msg;
+  $('score').innerHTML = `<span class="X">X ${score.X}</span> · <span class="O">O ${score.O}</span> · draws ${score.draw}`;
+}
+
+function step(s) {
+  st = s;
+  if (st.result) score[st.result.winner || 'draw']++;
+  render();
+  if (!st.result) setTimeout(aiTurn, 550);
+}
+function aiTurn() {
+  if (st.result) return;
+  if (st.phase === 'collapse' && isAI(chooser())) return step(collapse(st, aiCollapse()));
+  if (st.phase === 'move' && isAI(turnOf(st))) { const [a, b] = aiMove(); step(place(st, a, b)); }
+}
+
+function click(i) {
+  if (st.result) return;
+  if (st.phase === 'collapse') {
+    const m = st.marks[st.pending];
+    if (isAI(chooser()) || (i !== m.a && i !== m.b)) return;
+    return step(collapse(st, i));
+  }
+  if (isAI(turnOf(st)) || st.cls[i]) return;
+  if (openSquares(st).length === 1) return step(place(st, i));
+  if (first === null) { first = i; return render(); }
+  if (first === i) { first = null; return render(); }
+  const a = first; first = null;
+  step(place(st, a, i));
+}
+
+function newGame() { st = newState(); first = null; render(); }
+$('new').onclick = newGame;
+$('mode').onchange = () => { score = { X: 0, O: 0, draw: 0 }; newGame(); };
+newGame();
+</script>
+</body>
+</html>

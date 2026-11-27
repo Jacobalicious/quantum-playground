@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qubit Playground</title>
+<style>
+  :root { --bg:#0f1117; --panel:#181b24; --line:#2a2f3d; --text:#e6e8ef; --dim:#8a90a2; --acc:#7aa2ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 18px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0 12px 0 0; }
+  button, select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:14px; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button.on { background:var(--acc); color:#000; border-color:var(--acc); }
+  main { padding:16px 18px; display:grid; gap:16px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.05em; }
+  #palette { display:flex; flex-wrap:wrap; gap:6px; }
+  #palette button { width:44px; height:40px; font-weight:700; font-size:15px; }
+  .help { color:var(--dim); font-size:13px; margin-top:8px; line-height:1.5; }
+  #circuit { overflow-x:auto; }
+  table.grid { border-collapse:collapse; }
+  .grid td { width:48px; height:46px; text-align:center; position:relative; padding:0; }
+  .grid td.lbl { width:44px; color:var(--dim); font-size:13px; }
+  .grid td.cell { cursor:pointer; }
+  .grid td.cell::before { content:""; position:absolute; left:0; right:0; top:50%; border-top:2px solid var(--line); }
+  .grid td.cell.vline::after { content:""; position:absolute; left:50%; top:0; bottom:0; border-left:2px solid var(--acc); }
+  .grid td.cell.vtop::after { top:50%; }
+  .grid td.cell.vbot::after { bottom:50%; }
+  .grid td.cell:hover { background:#ffffff08; }
+  .grid td.col-active { background:#7aa2ff14; }
+  .g { position:relative; z-index:1; display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px; border-radius:7px; font-weight:700; background:#2b3550; border:1px solid var(--acc); }
+  .g.ctrl { width:14px; height:14px; border-radius:50%; background:var(--acc); border:none; }
+  .steprow td { color:var(--dim); font-size:11px; height:22px; cursor:pointer; }
+  .steprow td.on { color:var(--acc); font-weight:700; }
+  .row2 { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+  @media (max-width:800px) { .row2 { grid-template-columns:1fr; } }
+  .bar { display:flex; align-items:center; gap:8px; font-family:ui-monospace,monospace; font-size:13px; margin:3px 0; }
+  .bar .k { width:90px; flex:none; }
+  .bar .track { flex:1; height:16px; background:#ffffff0a; border-radius:4px; overflow:hidden; }
+  .bar .fill { height:100%; }
+  .bar .v { width:60px; text-align:right; color:var(--dim); flex:none; }
+  .phase { width:14px; height:14px; border-radius:50%; flex:none; }
+  #shotsOut { font-family:ui-monospace,monospace; font-size:13px; }
+  .big { font-size:28px; font-family:ui-monospace,monospace; margin:6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚛ Qubit Playground</h1>
+  <label>Qubits <select id="nq"></select></label>
+  <select id="preset">
+    <option value="">Load an example…</option>
+    <option value="coin">Quantum coin (1 qubit)</option>
+    <option value="bell">Entanglement (Bell pair)</option>
+    <option value="ghz">3-way entanglement (GHZ)</option>
+    <option value="grover">Grover search: find |11⟩</option>
+    <option value="interfere">Interference: H then H cancels</option>
+    <option value="phase">Phase you can't see… until H</option>
+  </select>
+  <button id="clear">Clear</button>
+  <button id="share">Copy share link</button>
+  <a href="tictactoe.html" style="color:var(--acc);font-size:14px">Play quantum tic-tac-toe →</a>
+</header>
+
+<main>
+  <div class="panel">
+    <h2>Gates</h2>
+    <div id="palette"></div>
+    <div class="help">
+      Pick a gate, then click a spot on a wire. Click a placed gate to remove it.
+      <b>●</b> = control: any gate in the same column only happens when every ● qubit is 1
+      (● + X = CNOT). Every wire starts at 0. Click a column number to see the state partway through.
+    </div>
+  </div>
+
+  <div class="panel" id="circuit"></div>
+
+  <div class="row2">
+    <div class="panel">
+      <h2>State (chance of each outcome)</h2>
+      <div id="state"></div>
+      <div class="help">Dot color = phase (hidden “angle” of the amplitude). Top wire = first digit.</div>
+    </div>
+    <div class="panel">
+      <h2>Measure</h2>
+      <button id="once">Measure once</button>
+      <button id="shots">Run 1000 times</button>
+      <div class="big" id="onceOut"></div>
+      <div id="shotsOut"></div>
+      <h2 style="margin-top:16px">Each qubit: chance of 1</h2>
+      <div id="perq"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const STEPS = 14, MAXQ = 10;
+const r = Math.SQRT1_2, c = (re, im = 0) => [re, im];
+const GATES = {
+  H: [c(r), c(r), c(r), c(-r)],
+  X: [c(0), c(1), c(1), c(0)],
+  Y: [c(0), c(0,-1), c(0,1), c(0)],
+  Z: [c(1), c(0), c(0), c(-1)],
+  S: [c(1), c(0), c(0), c(0,1)],
+  T: [c(1), c(0), c(0), c(r,r)],
+  '√X': [c(.5,.5), c(.5,-.5), c(.5,-.5), c(.5,.5)],
+};
+const TIPS = { H:'Hadamard: 0 → half 0 / half 1', X:'NOT: flip 0↔1', Y:'Y flip (with phase)', Z:'Phase flip: 1 gets a minus sign',
+  S:'Quarter phase turn', T:'Eighth phase turn', '√X':'Half a NOT', '●':'Control' };
+
+let nq = 2, grid, sel = 'H', viewStep = STEPS;
+const empty = n => Array.from({length: n}, () => Array(STEPS).fill(null));
+
+// ---------- simulation ----------
+function simulate(upTo) {
+  const N = 1 << nq, re = new Float64Array(N), im = new Float64Array(N);
+  re[0] = 1;
+  for (let s = 0; s < upTo; s++) {
+    let ctrl = 0;
+    for (let q = 0; q < nq; q++) if (grid[q][s] === '●') ctrl |= 1 << q;
+    for (let q = 0; q < nq; q++) {
+      const g = GATES[grid[q][s]]; if (!g) continue;
+      const bit = 1 << q;
+      const [[ar,ai],[br,bi],[cr,ci],[dr,di]] = g;
+      for (let i = 0; i < N; i++) {
+        if (i & bit || (i & ctrl) !== ctrl) continue;
+        const j = i | bit, xr = re[i], xi = im[i], yr = re[j], yi = im[j];
+        re[i] = ar*xr - ai*xi + br*yr - bi*yi; im[i] = ar*xi + ai*xr + br*yi + bi*yr;
+        re[j] = cr*xr - ci*xi + dr*yr - di*yi; im[j] = cr*xi + ci*xr + dr*yi + di*yr;
+      }
+    }
+  }
+  return { re, im };
+}
+const ket = i => '|' + Array.from({length: nq}, (_, q) => (i >> q) & 1).join('') + '⟩';
+function sample(probs) {
+  let x = Math.random(), i = 0;
+  for (; i < probs.length - 1; i++) { x -= probs[i]; if (x < 0) break; }
+  return i;
+}
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+function buildPalette() {
+  $('palette').innerHTML = '';
+  for (const g of [...Object.keys(GATES), '●']) {
+    const b = document.createElement('button');
+    b.textContent = g; b.title = TIPS[g]; if (g === sel) b.className = 'on';
+    b.onclick = () => { sel = g; buildPalette(); };
+    $('palette').appendChild(b);
+  }
+}
+function drawCircuit() {
+  let h = '<table class="grid">';
+  for (let q = 0; q < nq; q++) {
+    h += `<tr><td class="lbl">q${q} |0⟩</td>`;
+    for (let s = 0; s < STEPS; s++) {
+      const used = [];
+      for (let k = 0; k < nq; k++) if (grid[k][s]) used.push(k);
+      const ctrls = used.some(k => grid[k][s] === '●') && used.length > 1;
+      let cls = 'cell' + (s === viewStep - 1 ? ' col-active' : '');
+      if (ctrls && q >= used[0] && q <= used.at(-1)) {
+        cls += ' vline';
+        if (q === used[0]) cls += ' vtop';
+        if (q === used.at(-1)) cls += ' vbot';
+      }
+      const v = grid[q][s];
+      const inner = v === '●' ? '<span class="g ctrl"></span>' : v ? `<span class="g">${v}</span>` : '';
+      h += `<td class="${cls}" data-q="${q}" data-s="${s}">${inner}</td>`;
+    }
+    h += '</tr>';
+  }
+  h += '<tr class="steprow"><td class="lbl">see:</td>';
+  for (let s = 1; s <= STEPS; s++) h += `<td data-step="${s}" class="${s === viewStep ? 'on' : ''}">${s}</td>`;
+  h += '</tr></table>';
+  $('circuit').innerHTML = h;
+  $('circuit').querySelectorAll('td.cell').forEach(td => td.onclick = () => {
+    const q = +td.dataset.q, s = +td.dataset.s;
+    grid[q][s] = grid[q][s] ? null : sel;
+    update();
+  });
+  $('circuit').querySelectorAll('[data-step]').forEach(td => td.onclick = () => {
+    const s = +td.dataset.step; viewStep = viewStep === s ? STEPS : s; update();
+  });
+}
+function bar(label, p, color, extra = '') {
+  return `<div class="bar"><span class="k">${label}</span>${extra}<span class="track"><span class="fill" style="display:block;width:${(p*100).toFixed(2)}%;background:${color}"></span></span><span class="v">${(p*100).toFixed(1)}%</span></div>`;
+}
+let lastProbs = [];
+function drawState() {
+  const { re, im } = simulate(viewStep);
+  const probs = Array.from(re, (x, i) => x*x + im[i]*im[i]);
+  lastProbs = probs;
+  let h = '', shown = 0;
+  probs.forEach((p, i) => {
+    if (p < 1e-9 || shown > 64) return; shown++;
+    const ang = Math.atan2(im[i], re[i]) * 180 / Math.PI;
+    const hue = (ang + 360) % 360;
+    h += bar(ket(i), p, `hsl(${hue},70%,62%)`, `<span class="phase" style="background:hsl(${hue},70%,62%)" title="phase ${ang.toFixed(0)}°"></span>`);
+  });
+  $('state').innerHTML = h + (viewStep < STEPS ? `<div class="help">Showing state after column ${viewStep}. Click it again to see the end.</div>` : '');
+  let pq = '';
+  for (let q = 0; q < nq; q++) {
+    let p1 = 0; probs.forEach((p, i) => { if ((i >> q) & 1) p1 += p; });
+    pq += bar('q' + q, p1, 'var(--acc)');
+  }
+  $('perq').innerHTML = pq;
+}
+function update() {
+  drawCircuit(); drawState();
+  $('onceOut').textContent = ''; $('shotsOut').innerHTML = '';
+  history.replaceState(null, '', '#' + encode());
+}
+
+// ---------- save / share ----------
+function encode() {
+  return nq + ':' + grid.map(row => row.map(v => v ? (v === '√X' ? 'V' : v === '●' ? 'C' : v) : '.').join('')).join('/');
+}
+function decode(str) {
+  const [n, rows] = str.split(':'); if (!rows) return false;
+  nq = Math.min(MAXQ, Math.max(1, +n || 2)); grid = empty(nq);
+  rows.split('/').slice(0, nq).forEach((row, q) => [...row].slice(0, STEPS).forEach((ch, s) => {
+    grid[q][s] = ch === '.' ? null : ch === 'V' ? '√X' : ch === 'C' ? '●' : (GATES[ch] ? ch : null);
+  }));
+  return true;
+}
+
+const PRESETS = {
+  coin: '1:H',
+  bell: '2:HC/.X',
+  ghz: '3:HC./.XC/..X',
+  grover: '2:HCHXCXH/HZHXZXH',
+  interfere: '1:HH',
+  phase: '1:HZH',
+};
+
+// ---------- wire up ----------
+for (let i = 1; i <= MAXQ; i++) $('nq').innerHTML += `<option>${i}</option>`;
+$('nq').onchange = e => {
+  const old = grid; nq = +e.target.value; grid = empty(nq);
+  for (let q = 0; q < Math.min(nq, old.length); q++) grid[q] = old[q];
+  update();
+};
+$('preset').onchange = e => { if (e.target.value) { decode(PRESETS[e.target.value]); viewStep = STEPS; $('nq').value = nq; update(); } e.target.value = ''; };
+$('clear').onclick = () => { grid = empty(nq); viewStep = STEPS; update(); };
+$('share').onclick = () => navigator.clipboard.writeText(location.href).then(() => $('share').textContent = 'Copied!');
+$('once').onclick = () => { $('onceOut').textContent = ket(sample(lastProbs)); };
+$('shots').onclick = () => {
+  const counts = {};
+  for (let k = 0; k < 1000; k++) { const i = sample(lastProbs); counts[i] = (counts[i] || 0) + 1; }
+  $('shotsOut').innerHTML = Object.keys(counts).sort((a, b) => a - b)
+    .map(i => bar(ket(+i) + ' ×' + counts[i], counts[i] / 1000, '#9be39b')).join('');
+};
+
+if (!(location.hash.length > 1 && decode(decodeURIComponent(location.hash.slice(1))))) decode(PRESETS.bell);
+$('nq').value = nq;
+buildPalette(); update();
+</script>
+</body>
+</html>
